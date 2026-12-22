@@ -1,32 +1,401 @@
-name: Generate Snake Animation
+# Redraws the art on my profile README every night: the pixel city, the section
+# titles, the stat cards and the contribution snake, each in a light and a dark
+# version. Everything lands on the "output" branch, so the README never depends
+# on a third-party stats server.
+name: Profile art
 
 on:
   schedule:
-    - cron: "0 0 * * *"   # Runs daily at midnight (UTC)
-  workflow_dispatch:
+    - cron: "0 0 * * *" # every day at midnight UTC
+  workflow_dispatch: # manual "Run workflow" button
   push:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-art
+  cancel-in-progress: true
 
 jobs:
-  build:
-    name: Generate Snake Animation
+  draw:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write   # ✅ This line gives git push permission
-
+    timeout-minutes: 10
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v3
+      - name: Draw the city, titles and stat cards
+        shell: node {0}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LOGIN: ${{ github.repository_owner }}
+        run: |
+          const fs = require("fs");
+          const { GITHUB_GRAPHQL_URL, GITHUB_TOKEN, LOGIN } = process.env;
 
-      - name: Generate Snake SVG
+          // ------------------------------------------------------------------
+          // Edit these, commit, and the art redraws itself.
+          // Capitals only, up to 34 characters per tagline.
+          // ------------------------------------------------------------------
+          const NAME = "AYUSH JAIN";
+          const TAGLINES = [
+            "JAVA FULL STACK DEVELOPER",
+            "SPRING BOOT + REACT",
+            "MICROSERVICES + SECURE APIS",
+            "OPEN TO FULL-TIME ROLES",
+          ];
+          const SIGNS = ["JAVA", "REACT"]; // two short neon signs on the rooftops
+          const TITLES = {
+            about: "ABOUT ME",
+            why: "WHY ME?",
+            stack: "TECH STACK",
+            projects: "FEATURED PROJECTS",
+            more: "MORE BUILDS",
+            work: "EXPERIENCE",
+            stats: "GITHUB STATS",
+            dsa: "DSA PRACTICE",
+            connect: "LET'S CONNECT",
+          };
+          const SKIP_LANGUAGES = ["Shell", "Batchfile", "Dockerfile"];
+
+          const THEMES = {
+            dark: {
+              sky: ["#0f0524", "#1a0a3a", "#2a1057", "#421879", "#62279f", "#8a3dc4", "#b65ddd"],
+              far: "#2f1260", near: "#150828", roof: "#4a2183", unlit: "#2a1348",
+              lit: ["#ffd166", "#ffd166", "#ffe9ad", "#ff7ad9", "#7df0e0"],
+              road: "#0b0416", dash: "#5a3590", car: ["#ff7ad9", "#7df0e0"],
+              name: "#ffffff", shade: "#9d4edd", tag: "#f3e3ff",
+              board: "#1f0c38", neon: ["#ff7ad9", "#7df0e0"],
+              accent: "#c77dff", text: "#e6edf3", muted: "#9198a1",
+            },
+            light: {
+              sky: ["#c4b0ff", "#d3c3ff", "#e1d5ff", "#efe5ff", "#fbeaf6", "#ffe3dc", "#ffd9bf"],
+              far: "#bda3ee", near: "#7d52cc", roof: "#a586e2", unlit: "#6c42ba",
+              lit: ["#ffe58f", "#ffe58f", "#fff6d6", "#ffffff", "#ffc2ea"],
+              road: "#55309c", dash: "#b79cf0", car: ["#ffd166", "#ffffff"],
+              name: "#3c096c", shade: "#a57cf0", tag: "#4a148c",
+              board: "#4a1d96", neon: ["#ffe58f", "#ffffff"],
+              accent: "#7b2cbf", text: "#1f2328", muted: "#59636e",
+            },
+          };
+
+          // 8x8 pixel letters (Press Start 2P, SIL Open Font License), one byte per row.
+          const FONT = Object.fromEntries(`
+            A386cc6c6fec6c600 Bfcc6c6fcc6c6fc00 C3c66c0c0c0663c00 Df8ccc6c6c6ccf800 Efec0c0fcc0c0fe00
+            Ffec0c0fcc0c0c000 G3e60c0cec6663e00 Hc6c6c6fec6c6c600 I7e18181818187e00 J0606060606c67c00
+            Kc6ccd8f0f8dcce00 L6060606060607e00 Mc6eefed6d6c6c600 Nc6e6f6decec6c600 O7cc6c6c6c6c67c00
+            Pfcc6c6c6fcc0c000 Q7cc6c6c6decc7a00 Rfcc6c6cef8dcce00 S7cc6c07c06c67c00 T7e18181818181800
+            Uc6c6c6c6c6c67c00 Vc6c6c6ee7c381000 Wd6d6d6d6feee4400 Xc6c66c386cc6c600 Y6666663c18181800
+            Zfe0e1c3870e0fe00 0384cc6c6c6643800 11838181818187e00 27cc60e3c78e0fe00 37e0c183c06c67c00
+            41c3c6cccfe0c0c00 5fcc0fc0606c67c00 63c60c0fcc6c67c00 7fec60c1830303000 878c4e4789e867c00
+            97cc6c67e060c7800 +0018187e18180000 -0000007e00000000 /0204081020408000 .0000000000303000
+            ,0000000000303060 :0030300030300000 '3030300000000000 !3838383030003000 ?7cfec60c38003800
+            &70d8d870dacc7e00 >6030180c18306000 `.trim().split(/\s+/).map((g) => [g[0], g.slice(1).match(/../g).map((h) => parseInt(h, 16))]));
+
+          // ---------- numbers from the GitHub API ----------
+          async function api(query) {
+            for (let attempt = 1; ; attempt++) {
+              try {
+                const res = await fetch(GITHUB_GRAPHQL_URL, {
+                  method: "POST",
+                  headers: { authorization: `bearer ${GITHUB_TOKEN}`, "content-type": "application/json", "user-agent": LOGIN },
+                  body: JSON.stringify({ query, variables: { login: LOGIN } }),
+                });
+                const json = await res.json();
+                if (json.errors || !json.data) throw new Error(JSON.stringify(json.errors || json));
+                return json.data.user;
+              } catch (error) {
+                if (attempt === 4) throw error;
+                await new Promise((done) => setTimeout(done, attempt * 5000));
+              }
+            }
+          }
+
+          async function loadStats() {
+            const { repositories, contributionsCollection } = await api(`query ($login: String!) {
+              user(login: $login) {
+                repositories(first: 100, ownerAffiliations: OWNER, privacy: PUBLIC) {
+                  totalCount
+                  nodes {
+                    isFork
+                    stargazerCount
+                    languages(first: 10, orderBy: { field: SIZE, direction: DESC }) { edges { size node { name color } } }
+                  }
+                }
+                contributionsCollection { contributionYears }
+              }
+            }`);
+            const calendars = await api(`query ($login: String!) {
+              user(login: $login) {
+                ${contributionsCollection.contributionYears.map((y) => `
+                y${y}: contributionsCollection(from: "${y}-01-01T00:00:00Z", to: "${y}-12-31T23:59:59Z") {
+                  contributionCalendar { weeks { contributionDays { date contributionCount } } }
+                }`).join("")}
+              }
+            }`);
+
+            const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+            const today = isoDay(Date.now());
+            const yearAgo = isoDay(Date.now() - 365 * 864e5);
+            const days = Object.values(calendars)
+              .flatMap((y) => y.contributionCalendar.weeks.flatMap((w) => w.contributionDays))
+              .filter((d) => d.date <= today)
+              .sort((a, b) => a.date.localeCompare(b.date));
+
+            const stats = { total: 0, lastYear: 0, streak: 0, stars: 0, repos: repositories.totalCount };
+            let run = 0;
+            for (const { date, contributionCount: count } of days) {
+              run = count ? run + 1 : 0;
+              stats.streak = Math.max(stats.streak, run);
+              stats.total += count;
+              if (date > yearAgo) stats.lastYear += count;
+            }
+
+            const languages = {};
+            for (const repo of repositories.nodes) {
+              stats.stars += repo.stargazerCount;
+              if (repo.isFork) continue;
+              for (const { size, node } of repo.languages.edges) {
+                if (SKIP_LANGUAGES.includes(node.name)) continue;
+                languages[node.name] ??= { name: node.name, color: node.color || "#8b949e", size: 0 };
+                languages[node.name].size += size;
+              }
+            }
+            const all = Object.values(languages).sort((a, b) => b.size - a.size);
+            const bytes = all.reduce((sum, l) => sum + l.size, 0) || 1;
+            stats.languages = all.slice(0, 6).map((l) => ({ ...l, share: l.size / bytes }));
+            return stats;
+          }
+
+          // ---------- drawing helpers ----------
+          const box = (x, y, w, h) => `M${x} ${y}h${w}v${h}h-${w}z`;
+
+          function letters(text, x, y, s) {
+            let d = "";
+            [...text].forEach((char, i) => (FONT[char] || []).forEach((bits, row) => {
+              for (let col = 0; col < 8; col++) {
+                let run = 0;
+                while (bits & (128 >> (col + run))) run++;
+                if (run) d += box(x + (i * 8 + col) * s, y + row * s, run * s, s);
+                col += run;
+              }
+            }));
+            return d;
+          }
+
+          function disc(cx, cy, r, u, keep = () => true) {
+            let d = "";
+            for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++)
+              if (x * x + y * y < r * r + r && keep(x, y)) d += box(cx + x * u, cy + y * u, u, u);
+            return d;
+          }
+
+          // Same seed every night, so the city keeps its shape and only the lights change.
+          function seeded(seed) {
+            return () => {
+              seed = (seed + 0x6d2b79f5) | 0;
+              let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+              t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+              return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+          }
+
+          const STYLE = `<style>
+            .a{animation:blink 3s steps(1) infinite}.b{animation:blink 4.4s steps(1) infinite 1s}.c{animation:blink 6s steps(1) infinite 2s}
+            .cur{animation:cur 1s steps(1) infinite}.drift{animation:drift 50s ease-in-out infinite alternate}
+            .neon{animation:neon 5s steps(1) infinite}.late{animation-delay:2.5s}
+            .go{animation:go 17s linear infinite}.back{animation:back 23s linear infinite}.still{display:none}
+            @keyframes blink{70%{opacity:.25}}@keyframes neon{90%,95%{opacity:.35}92%,97%{opacity:1}}@keyframes cur{50%{opacity:0}}
+            @keyframes drift{to{transform:translateX(70px)}}
+            @keyframes go{from{transform:translateX(-60px)}to{transform:translateX(900px)}}
+            @keyframes back{from{transform:translateX(900px)}to{transform:translateX(-60px)}}
+            @media (prefers-reduced-motion:reduce){*{animation:none!important}.typed{display:none}.still{display:inline}}
+          </style>`;
+          const svg = (w, h, label, body) =>
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${label}">${STYLE}${body}</svg>`;
+
+          // Types each line out, holds it, wipes it, then moves to the next one.
+          function typewriter(lines, width, y, s, color) {
+            const slot = 4, step = 0.055, loop = lines.length * slot, cw = 8 * s;
+            const at = (seconds) => (seconds / loop).toFixed(4);
+            const anim = (attr, frames) =>
+              `<animate attributeName="${attr}" dur="${loop}s" repeatCount="indefinite" calcMode="discrete" values="${frames.map((f) => f[1]).join(";")}" keyTimes="${frames.map((f) => at(f[0])).join(";")}"/>`;
+            const cursor = [];
+            let out = "";
+            lines.forEach((line, k) => {
+              const w = line.length * cw, x = Math.round((width - w) / 2), start = k * slot;
+              const frames = k ? [[0, 0]] : [];
+              for (let i = 0; i <= line.length; i++) {
+                frames.push([start + i * step, i * cw]);
+                cursor.push([start + i * step, x + i * cw]);
+              }
+              frames.push([start + slot - 0.3, 0]);
+              cursor.push([start + slot - 0.3, x]);
+              out += `<clipPath id="t${k}"><rect x="${x}" y="${y}" width="${k ? 0 : w}" height="${8 * s}">${anim("width", frames)}</rect></clipPath>`
+                + `<path clip-path="url(#t${k})" fill="${color}" d="${letters(line, x, y, s)}"/>`;
+            });
+            const first = Math.round((width - lines[0].length * cw) / 2);
+            return `<g class="typed">${out}<rect class="cur" x="${first + lines[0].length * cw}" y="${y}" width="${s * 5}" height="${s * 7}" fill="${color}">${anim("x", cursor)}</rect></g>`
+              + `<path class="still" fill="${color}" d="${letters(lines[0], first, y, s)}"/>`;
+          }
+
+          // ---------- the city: one lit window per contribution in the last year ----------
+          function city(t, night, contributions) {
+            const W = 840, H = 300, ground = H - 14, random = seeded(18), sky = seeded(5);
+            let art = t.sky.map((c, i) => `<rect y="${i * 42}" width="${W}" height="43" fill="${c}"/>`).join("");
+
+            if (night) {
+              const stars = ["", "", "", ""];
+              for (let i = 0; i < 84; i++) {
+                const size = sky() < 0.25 ? 3 : 2;
+                stars[i % 4] += box(Math.round(sky() * W), Math.round(sky() * 175), size, size);
+              }
+              art += ["", "a", "b", "c"].map((c, i) => `<path class="${c}" fill="#f3e3ff" opacity=".85" d="${stars[i]}"/>`).join("");
+              art += `<path fill="#fff4cf" d="${disc(800, 38, 6, 4, (x, y) => (x + 4) ** 2 + (y + 2) ** 2 > 27)}"/>`;
+            } else {
+              const cloud = (x, y, u) => [[4, 0, 5], [2, 1, 10], [0, 2, 15], [2, 3, 11]].map(([a, b, w]) => box(x + a * u, y + b * u, w * u, u)).join("");
+              art += `<path fill="#fff3c4" opacity=".55" d="${disc(800, 38, 8, 4)}"/><path fill="#ffc94d" d="${disc(800, 38, 5, 4)}"/>`;
+              art += `<path class="drift" fill="#ffffff" opacity=".9" d="${cloud(28, 26, 5)}${cloud(610, 18, 4)}${cloud(330, 14, 3)}"/>`;
+            }
+
+            const tall = (x) => 0.35 + 0.65 * Math.abs(x / (W / 2) - 1) ** 1.3; // low in the middle, tall at the sides
+            const block = (minW, maxW, base, extra) => {
+              const row = [];
+              for (let x = -10; x < W; ) {
+                const w = 12 + 8 * Math.round((minW + random() * (maxW - minW)) / 8);
+                const h = Math.round((base + random() * extra) * tall(x + w / 2) + 34);
+                row.push({ x, w, top: ground - h });
+                x += w + 2;
+              }
+              return row;
+            };
+
+            const far = block(24, 56, 58, 48);
+            art += `<path fill="${t.far}" d="${far.map((b) => box(b.x, b.top, b.w, ground - b.top)).join("")}"/>`;
+
+            const near = block(40, 72, 48, 62);
+            // The buildings nearest each edge carry the neon signs, so they stay a bit lower.
+            const hosts = SIGNS.map((_, i) => near.reduce((best, b) => {
+              const gap = (n) => Math.abs(n.x + n.w / 2 - (i ? W - 92 : 92));
+              return gap(b) < gap(best) ? b : best;
+            }));
+            for (const b of hosts) b.top = Math.max(b.top, ground - 90);
+
+            const windows = [];
+            let walls = "", roofs = "";
+            for (const b of near) {
+              walls += box(b.x, b.top, b.w, ground - b.top);
+              roofs += box(b.x, b.top, b.w, 3);
+              if (random() < 0.45 && !hosts.includes(b)) walls += box(b.x + 8, b.top - 9, b.w - 24, 9) + box(b.x + b.w - 14, b.top - 20, 2, 20);
+              for (let y = b.top + 9; y < ground - 8; y += 9)
+                for (let x = b.x + 6; x < b.x + b.w - 8; x += 8) if (x > 1 && x < W - 6) windows.push([x, y]);
+            }
+
+            const signs = SIGNS.map((word, i) => {
+              const b = hosts[i];
+              const w = word.length * 16 + 14, x = Math.min(Math.max(Math.round(b.x + b.w / 2 - w / 2), 8), W - w - 8), y = b.top - 38;
+              return `<path fill="${t.near}" d="${box(x + 14, y + 26, 3, 14)}${box(x + w - 17, y + 26, 3, 14)}"/>`
+                + `<rect x="${x}" y="${y}" width="${w}" height="28" fill="${t.board}" stroke="${t.neon[i % 2]}" stroke-width="2"/>`
+                + `<path class="neon${i ? " late" : ""}" fill="${t.neon[i % 2]}" d="${letters(word, x + 8, y + 7, 2)}"/>`;
+            }).join("");
+
+            for (let i = windows.length - 1; i > 0; i--) {
+              const j = Math.floor(random() * (i + 1));
+              [windows[i], windows[j]] = [windows[j], windows[i]];
+            }
+            const on = Math.min(contributions, windows.length);
+            const glow = t.lit.map(() => ""), flicker = ["", "", ""];
+            windows.slice(0, on).forEach(([x, y], i) => {
+              if (i % 14 === 0) flicker[(i / 14) % 3] += box(x, y, 4, 5);
+              else glow[i % t.lit.length] += box(x, y, 4, 5);
+            });
+
+            art += `<path fill="${t.near}" d="${walls}"/><path fill="${t.roof}" d="${roofs}"/>`;
+            art += `<path fill="${t.unlit}" d="${windows.slice(on).map(([x, y]) => box(x, y, 4, 5)).join("")}"/>`;
+            art += glow.map((d, i) => `<path fill="${t.lit[i]}" d="${d}"/>`).join("");
+            art += flicker.map((d, i) => `<path class="${"abc"[i]}" fill="${t.lit[0]}" d="${d}"/>`).join("") + signs;
+
+            // Street and traffic.
+            let dashes = "";
+            for (let x = 6; x < W; x += 28) dashes += box(x, ground + 7, 14, 2);
+            const car = (body, y) => `<path fill="${body}" d="${box(0, y + 2, 20, 4)}${box(4, y, 11, 2)}"/>`;
+            art += `<rect y="${ground}" width="${W}" height="14" fill="${t.road}"/><path fill="${t.dash}" d="${dashes}"/>`;
+            art += `<g class="go">${car(t.car[0], ground + 8)}</g><g class="back">${car(t.car[1], ground)}</g>`;
+
+            // Name with a chunky offset shadow, then the typed taglines.
+            const s = Math.min(8, Math.floor((W - 120) / (NAME.length * 8)));
+            const x = Math.round((W - NAME.length * 8 * s + s) / 2), y = 48;
+            art += `<path fill="${t.shade}" d="${letters(NAME, x + s / 2, y + s / 2, s)}"/><path fill="${t.name}" d="${letters(NAME, x, y, s)}"/>`;
+            art += typewriter(TAGLINES, W, y + 8 * s + 14, 3, t.tag);
+
+            return svg(W, H, `${NAME}, ${TAGLINES[0]}`,
+              `<clipPath id="frame"><rect width="${W}" height="${H}" rx="14"/></clipPath><g clip-path="url(#frame)" shape-rendering="crispEdges">${art}</g>`);
+          }
+
+          // ---------- section titles ----------
+          function title(text, t) {
+            const s = 2.5, cw = 8 * s, x = 2 * cw, w = text.length * cw;
+            const frames = [...Array(text.length + 1).keys()];
+            const type = (attr, from) =>
+              `<animate attributeName="${attr}" dur="${(text.length * 0.07).toFixed(2)}s" fill="freeze" calcMode="discrete" values="${frames.map((i) => from + i * cw).join(";")}"/>`;
+            return svg(x + w + cw, 22, text,
+              `<path fill="${t.accent}" opacity=".5" d="${letters(">", 0, 1, s)}"/>`
+              + `<g class="typed"><clipPath id="t"><rect x="${x}" width="${w}" height="22">${type("width", 0)}</rect></clipPath>`
+              + `<path clip-path="url(#t)" fill="${t.accent}" d="${letters(text, x, 1, s)}"/>`
+              + `<rect class="cur" x="${x + w}" y="1" width="12.5" height="17.5" fill="${t.accent}" opacity=".7">${type("x", x)}</rect></g>`
+              + `<path class="still" fill="${t.accent}" d="${letters(text, x, 1, s)}"/>`);
+          }
+
+          // ---------- stat cards ----------
+          const SANS = `font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif"`;
+          const card = (t, heading, body) => svg(415, 196, heading,
+            `<rect x=".5" y=".5" width="414" height="195" rx="10" fill="${t.accent}" fill-opacity=".07" stroke="${t.accent}" stroke-opacity=".4"/>`
+            + `<path fill="${t.accent}" d="${letters(heading, 22, 22, 2)}"/>${body}`);
+
+          function numbersCard(t, stats) {
+            const cells = [[stats.total, "⚡ total contributions"], [stats.streak, "🔥 longest streak (days)"], [stats.stars, "⭐ stars earned"], [stats.repos, "📦 public repos"]];
+            return card(t, "BY THE NUMBERS", cells.map(([value, label], i) => {
+              const x = 22 + (i % 2) * 196, y = 62 + (i >> 1) * 66;
+              return `<path fill="${t.text}" d="${letters(String(value), String(value)[0] === "1" ? x - 3 : x, y, 3)}"/><text x="${x}" y="${y + 43}" ${SANS} font-size="14" fill="${t.muted}">${label}</text>`;
+            }).join(""));
+          }
+
+          function languagesCard(t, { languages }) {
+            // 25 blocks, shared out by largest remainder so they always fill the bar.
+            const blocks = languages.map((l) => Math.floor(l.share * 25));
+            const order = languages.map((l, i) => [l.share * 25 - blocks[i], i]).sort((a, b) => b[0] - a[0]);
+            for (let k = 0; blocks.reduce((a, b) => a + b, 0) < 25 && order.length; k++) blocks[order[k % order.length][1]]++;
+            let n = 0;
+            const bar = languages.map((l, i) => `<path fill="${l.color}" d="${Array.from({ length: blocks[i] }, () => box(22 + n++ * 15, 58, 13, 16)).join("")}"/>`).join("");
+            const legend = languages.map((l, i) => {
+              const x = 22 + (i % 2) * 196, y = 112 + (i >> 1) * 28;
+              return `<rect x="${x}" y="${y - 11}" width="12" height="12" fill="${l.color}"/><text x="${x + 20}" y="${y}" ${SANS} font-size="14" fill="${t.text}">${l.name} <tspan fill="${t.muted}">${(l.share * 100).toFixed(1)}%</tspan></text>`;
+            }).join("");
+            return card(t, "LANGUAGES", bar + legend);
+          }
+
+          (async () => {
+            const stats = await loadStats();
+            console.log(stats);
+            fs.mkdirSync("dist", { recursive: true });
+            for (const [mode, theme] of Object.entries(THEMES)) {
+              const save = (name, content) => fs.writeFileSync(`dist/${name}-${mode}.svg`, content);
+              save("city", city(theme, mode === "dark", stats.lastYear));
+              save("numbers", numbersCard(theme, stats));
+              save("languages", languagesCard(theme, stats));
+              for (const [key, text] of Object.entries(TITLES)) save(`title-${key}`, title(text, theme));
+            }
+          })().catch((error) => { console.error(error); process.exit(1); });
+
+      - name: Draw the contribution snake
         uses: Platane/snk/svg-only@v3
         with:
-          github_user_name: ayushcode12
-          outputs: dist/github-contribution-grid-snake.svg
+          github_user_name: ${{ github.repository_owner }}
+          outputs: |
+            dist/github-contribution-grid-snake.svg?color_snake=#d6267f&color_dots=#ebedf0,#dcc6ff,#b98af5,#9048dd,#5a189a
+            dist/github-contribution-grid-snake-dark.svg?color_snake=#ff7ad9&color_dots=#161b22,#3b1a68,#6a2fb5,#9d5cf0,#d9b3ff
 
-      - name: Push Snake Animation to output branch
-        uses: crazy-max/ghaction-github-pages@v3.1.0
+      - name: Publish to the output branch
+        uses: crazy-max/ghaction-github-pages@v5
         with:
           target_branch: output
           build_dir: dist
